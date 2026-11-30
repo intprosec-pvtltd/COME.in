@@ -155,7 +155,7 @@ class SignInScreen extends StatefulWidget {
       if(mounted)setState(()=>busy=false);
     }
   } @override Widget build(BuildContext context)=>_AuthScaffold(
-    backgroundAsset:'assets/auth/login_background.png',
+    backgroundAsset:'assets/auth/login_background.webp',
     topSpace:260,
     builder:(context,limits,keyboardOpen){
       return Column(mainAxisSize:MainAxisSize.min,children:[
@@ -292,7 +292,7 @@ class SignInScreen extends StatefulWidget {
       if(mounted)setState(()=>busy=false);
     }
   } @override Widget build(BuildContext context)=>_AuthScaffold(
-  backgroundAsset:'assets/auth/signup_background.png',
+  backgroundAsset:'assets/auth/signup_background.webp',
   topSpace:265,
   builder:(context,limits,keyboardOpen)=>Column(mainAxisSize:MainAxisSize.min,children:[
     const _AuthBrand(),
@@ -517,7 +517,7 @@ class _AuthScaffold extends StatelessWidget {
       return Stack(children: [
         Positioned.fill(
           child: Image.asset(
-            'assets/branding/mobile_login_background.png',
+            'assets/branding/mobile_login_background.webp',
             fit: BoxFit.cover,
             alignment: Alignment.topCenter,
             semanticLabel: 'Co-living PG community artwork',
