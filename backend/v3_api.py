@@ -240,6 +240,7 @@ def recovery_digest(code):
 def send_recovery_email(email,code):
   """Send reset code over HTTPS on Render Free; preserve SMTP fallback for other hosts."""
   from email.message import EmailMessage
+  from api_usage import record_attributed
   sender=os.getenv('RESET_EMAIL_FROM','').strip() or os.getenv('SMTP_FROM','').strip() or os.getenv('SMTP_USER','').strip()
   key=os.getenv('RESEND_API_KEY','').strip()
   mailjet_key=os.getenv('MAILJET_API_KEY','').strip()
@@ -268,8 +269,10 @@ def send_recovery_email(email,code):
     messages=result.get('Messages',[])
     if not messages or any(m.get('Status')!='success' for m in messages):
      raise RuntimeError('Mailjet did not accept email message')
+    record_attributed('mailjet', 'accepted')
     return
    except Exception as exc:
+    record_attributed('mailjet', 'failed')
     # Never return provider credentials or password reset codes to the caller.
     import logging
     logging.getLogger(__name__).warning('Mailjet recovery delivery failed (%s)',
@@ -283,8 +286,10 @@ def send_recovery_email(email,code):
    try:
     with urllib.request.urlopen(request,timeout=15) as response:
      if not 200<=response.status<300:raise RuntimeError('Email provider rejected the request')
+    record_attributed('resend', 'accepted')
     return
    except Exception as exc:
+    record_attributed('resend', 'failed')
     raise HTTPException(503,'Recovery email could not be delivered. Try again later.') from exc
   import smtplib,ssl
   message=EmailMessage();message['From']=sender;message['To']=email;message['Subject']=subject
@@ -294,8 +299,12 @@ def send_recovery_email(email,code):
    with smtplib.SMTP(os.environ['SMTP_HOST'],port,timeout=15) as smtp:
     smtp.starttls(context=ssl.create_default_context())
     if os.getenv('SMTP_USER'):smtp.login(os.environ['SMTP_USER'],os.getenv('SMTP_PASSWORD',''))
-    smtp.send_message(message)
+    refused = smtp.send_message(message)
+    if refused:
+     raise RuntimeError('SMTP refused recipient')
+   record_attributed('smtp', 'accepted')
   except Exception as exc:
+   record_attributed('smtp', 'failed')
    raise HTTPException(503,'Recovery email could not be delivered. Try again later.') from exc
 
 @router.post('/forgot-password')
@@ -309,7 +318,10 @@ def forgot(data:RecoveryRequest,s:Session=Depends(db)):
   if now().timestamp()-old.get('requested_at',0)<60:raise HTTPException(429,'Wait a minute before requesting another code.')
   code=str(secrets.randbelow(1000000)).zfill(6)
   put(s,u.tenant_id,'recovery',u.id,{'digest':recovery_digest(code),'expires':(now()+timedelta(minutes=15)).timestamp(),'requested_at':now().timestamp(),'attempts':0})
-  send_recovery_email(u.email,code);commit(s)
+  from api_usage import attribution
+  with attribution('password_reset', u.id):
+   send_recovery_email(u.email,code)
+  commit(s)
  return {'ok':True,'message':'If the account exists, a reset code has been emailed.'}
 
 @router.post('/reset-password')

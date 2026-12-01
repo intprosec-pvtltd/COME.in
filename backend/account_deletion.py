@@ -5,11 +5,11 @@ endpoint. Do not use cascading database deletion for these records.
 """
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import MetaData, Table, select, func, delete
+from sqlalchemy import MetaData, Table, select, func, delete, update
 from sqlalchemy.orm import Session
 from main import db, current, Tenant, User
 from platform_api import _requires_admin, PlatformUserAccess, AdminUser, _audit
-from v3_api import Document, audit as owner_audit, now, put
+from v3_api import Alert, Document, audit as owner_audit, now, put
 
 router = APIRouter(tags=['Account erasure'])
 
@@ -38,7 +38,10 @@ def review(session: Session, target: User):
                 if element.column.table.name != 'users':
                     continue
                 column = element.parent
-                count = session.scalar(select(func.count()).select_from(table).where(column == target.id)) or 0
+                condition = column == target.id
+                if table.name == Alert.__tablename__ and column.name == 'user_id':
+                    condition = condition & (table.c.destination != 'supportAccess')
+                count = session.scalar(select(func.count()).select_from(table).where(condition)) or 0
                 if count:
                     if table.name in _SAFE_ROWS:
                         technical.append((table, column))
@@ -83,14 +86,25 @@ def erase(session, user, confirm_email, actor=None):
         raise HTTPException(409, {'message': 'Cannot delete an account with linked records', 'blockers': blockers})
     # Device delivery receipts depend on device rows. Erase only this user's
     # delivery telemetry before their device registrations.
-    from push_notifications import PushDevice, PushDelivery
+    from push_notifications import PushDevice, PushDelivery, PushJob
     devices = session.scalars(select(PushDevice).where(PushDevice.user_id == user.id)).all()
     for device in devices:
         session.execute(delete(PushDelivery).where(PushDelivery.device_id == device.id))
+    support_alerts = select(Alert.id).where(Alert.user_id == user.id, Alert.destination == 'supportAccess')
+    session.execute(delete(PushDelivery).where(PushDelivery.alert_id.in_(support_alerts)))
+    session.execute(delete(PushJob).where(PushJob.alert_id.in_(support_alerts)))
+    session.execute(delete(Alert).where(Alert.id.in_(support_alerts)))
     for table, column in technical:
         session.execute(delete(table).where(column == user.id))
     for document in safe_docs:
         session.delete(document)
+    from api_usage import UsageEvent
+    from customer_support import SupportTicket
+    session.execute(update(UsageEvent).where(UsageEvent.user_id == user.id).values(user_id=None))
+    session.execute(update(SupportTicket).where(SupportTicket.user_id == user.id,
+                    SupportTicket.tenant_id == user.tenant_id).values(
+                    user_id=0, verified_at=0, status='closed', authorized_until=None,
+                    issue='Account erased', resolution=''))
     # Actor-only audit: no duplicate PII. The user ID is retained for accountability.
     if actor is not None:
         _audit(session, actor, 'permanent_account_deletion', f'user:{user.id}/tenant:{user.tenant_id}')

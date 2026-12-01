@@ -12,6 +12,7 @@ import '../features/finance/finance.dart';
 import '../features/operations/operations.dart';
 import '../features/community/chat.dart';
 import '../features/account/account.dart';
+import '../features/account/support_access.dart';
 import '../features/account/identity_proof.dart';
 const ownerRoutes={
   'properties',
@@ -90,6 +91,7 @@ Widget pageFor(String route,
   'accommodation'=>const AccommodationPage(),
   'joiningCode'=>const JoiningCodePage(),
   'support'=>const HelpPage(),
+  'supportAccess'=>const SupportAccessPage(),
   'legal'=>const LegalPage(),
   _=>const HelpPage(),
 };

@@ -17,6 +17,28 @@ class StaySyncPush {
   static String? _registeredIdentity;
   static StreamSubscription<String>? _tokenChanges;
   static StreamSubscription<RemoteMessage>? _messages;
+  static StreamSubscription<RemoteMessage>? _opened;
+  static RemoteMessage? _initialMessage;
+
+  static Future<void> _acknowledge(RemoteMessage message) async {
+    final active = _client;
+    final session = active?.token;
+    final receipt = message.data['receipt_key'];
+    if (active == null || session == null || receipt == null) return;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (_client != active || active.token != session) return;
+      try {
+        await active.request('/v3/push-receipts', method: 'POST', body: {'key': receipt});
+        return;
+      } on ApiException catch (error) {
+        // A foreground message may arrive before its send transaction commits.
+        if (error.statusCode != 404) return;
+        await Future<void>.delayed(const Duration(seconds: 1));
+      } catch (_) {
+        return;
+      }
+    }
+  }
 
   static Future<void> initialize() async {
     if (!configured) return;
@@ -24,7 +46,10 @@ class StaySyncPush {
       await Firebase.initializeApp(options:const FirebaseOptions(
         apiKey:_apiKey,appId:_appId,messagingSenderId:_senderId,projectId:_projectId));
       await FirebaseMessaging.instance.requestPermission(alert:true,badge:true,sound:true);
+      _initialMessage = await FirebaseMessaging.instance.getInitialMessage();
+      _opened ??= FirebaseMessaging.onMessageOpenedApp.listen(_acknowledge);
       _messages??=FirebaseMessaging.onMessage.listen((msg) async {
+        unawaited(_acknowledge(msg));
         final notification=msg.notification;
         if(notification==null)return;
         try { await _channel.invokeMethod('show',{'title':notification.title??'Stay Sync Manage','body':notification.body??'New PG update'}); }
@@ -36,6 +61,9 @@ class StaySyncPush {
   static Future<void> register(ApiClient client, String identity) async {
     if(!configured || client.token==null || identity.isEmpty)return;
     _client=client;
+    final initial = _initialMessage;
+    _initialMessage = null;
+    if (initial != null) unawaited(_acknowledge(initial));
     if(_registeredIdentity==identity)return;
     try {
       // Legacy FCM token is required by the current FastAPI push-device API.

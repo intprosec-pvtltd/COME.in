@@ -67,16 +67,20 @@ def sms_config():
         raise HTTPException(503, 'SMS verification is not configured. Contact support.')
     return sid, token, sender, service
 
-def send_sms(phone, code):
+def send_sms(phone, code, *, body=None):
+    from api_usage import record_attributed
     sid, token, sender, service = sms_config()
     try:
-        status = submit_sms(sid, token, sender, service, phone, code)
+        options = {'body': body} if body else {}
+        status = submit_sms(sid, token, sender, service, phone, code, **options)
     except SmsDeliveryError as exc:
+        record_attributed('twilio', 'failed')
         # Only allowlisted metadata; never log phone, OTP, credentials or raw provider text.
         logging.getLogger(__name__).warning(
             'SMS provider rejected request category=%s http_status=%s provider_code=%s',
             exc.category, exc.http_status, exc.provider_code)
         raise HTTPException(503, 'SMS could not be sent. Try again later.') from None
+    record_attributed('twilio', 'delivered' if status == 'delivered' else 'accepted')
     logging.getLogger('uvicorn.error.staysync.phone_auth').info('SMS provider accepted request status=%s', status)
 
 
@@ -106,7 +110,8 @@ def binding(s, phone): return s.scalar(select(VerifiedPhone).where(VerifiedPhone
 def active(s, user): return user is not None and _platform_user_enabled(s,user.id)
 def challenge_key(phone,purpose,subject=''): return digest(f'challenge:{purpose}:{phone}:{subject}')
 
-def issue(s, request, phone, purpose, subject='', deliver=True):
+def issue(s, request, phone, purpose, subject='', deliver=True, *, sender=None, usage_user_id=None):
+    from api_usage import attribution
     secret(); sms_config()
     throttle(s,request,phone,'send',5,3600)
     limit(s,'send:global',int(os.getenv('PHONE_SMS_DAILY_LIMIT','500')),86400)
@@ -124,10 +129,15 @@ def issue(s, request, phone, purpose, subject='', deliver=True):
         s.commit()
         if not changed: raise HTTPException(429,'Wait 30 seconds before requesting another code.')
     if deliver:
-        try: send_sms(phone,code)
+        try:
+            user_id = usage_user_id or (int(subject) if purpose in ('enroll', 'reset') and subject else None)
+            with attribution(purpose, user_id):
+                (sender or send_sms)(phone, code)
         except HTTPException:
             s.execute(update(PhoneChallenge).where(PhoneChallenge.key==key,PhoneChallenge.nonce==nonce).values(consumed=1));s.commit()
             logging.getLogger(__name__).warning('SMS verification delivery failed purpose=%s', purpose)
+            if sender is not None:
+                raise
         else:
             logging.getLogger('uvicorn.error.staysync.phone_auth').info('SMS verification request accepted purpose=%s', purpose)
     else:

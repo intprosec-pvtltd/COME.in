@@ -275,6 +275,7 @@ app.include_router(platform_router)
 from account_deletion import router as deletion_router
 app.include_router(deletion_router)
 
+import api_usage  # register usage model before creating the push receipt table
 from push_notifications import router as push_router, start_push_worker
 app.include_router(push_router)
 Base.metadata.create_all(engine)
@@ -306,7 +307,7 @@ def start_staysync_trial_reminders():
 
 # STAYSYNC_PHASE2_SUBSCRIPTION_MOUNT
 from subscription_integration import mount_subscription_router
-mount_subscription_router()
+app.state.subscription_store = mount_subscription_router()
 
 from feature_control import router as feature_control_router
 app.include_router(feature_control_router)
@@ -317,4 +318,10 @@ app.include_router(feedback_router)
 
 from phone_auth import router as phone_router
 app.include_router(phone_router)
+
+from api_cost_admin import router as api_cost_router
+from customer_support import router as support_router, customer_router
+app.include_router(api_cost_router)
+app.include_router(support_router)
+app.include_router(customer_router)
 Base.metadata.create_all(engine)

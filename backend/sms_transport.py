@@ -34,8 +34,8 @@ def _code(payload, key):
     return value if type(value) is int and 10000 <= value <= 999999 else None
 
 
-def submit_sms(sid, token, sender, service, phone, code):
-    fields = {'To': phone, 'Body': f'Stay Sync verification code: {code}. Valid for 5 minutes. Do not share this code.'}
+def submit_sms(sid, token, sender, service, phone, code, *, body=None):
+    fields = {'To': phone, 'Body': body or f'Stay Sync verification code: {code}. Valid for 5 minutes. Do not share this code.'}
     fields['MessagingServiceSid' if service else 'From'] = service or sender
     req = Request(f'https://api.twilio.com/2010-04-01/Accounts/{sid}/Messages.json',
                   data=urlencode(fields).encode(),

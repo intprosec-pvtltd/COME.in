@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';import{createRoot}from'react-dom/client';import{BarChart3,Download,Eye,EyeOff,Trash2,Upload,LayoutDashboard,Users,Wallet,Megaphone,Wrench,Settings,LogOut,RefreshCw}from'lucide-react';import './style.css';
+import SupportAccess from './SupportAccess.jsx';
 const API=(import.meta.env.VITE_API_URL||'http://127.0.0.1:8000').replace(/\/$/, '');
 const currency=new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const amount=value=>value==null?'—':currency.format(Number(value));
@@ -189,7 +190,7 @@ return <div className="layout"><aside className="owner-sidebar">
     ?<button className="secondary" disabled={!analysis||downloading} onClick={downloadExpenses}><Download size={16}/> {downloading?'Downloading…':'Download CSV'}</button>
     :data.policy&&<small>CSV export requires an active paid subscription and administrator access.</small>}</div>
 </section>}
-{tab==='Settings'&&<><section className="payment-settings">
+{tab==='Settings'&&<>{me?.role==='owner'&&<SupportAccess api={api}/>}<section className="payment-settings">
   <h2>Payment instructions</h2>
   {paymentNotice&&<p className="payment-notice" role="status">{paymentNotice}</p>}
   <div className="payment-settings-grid">

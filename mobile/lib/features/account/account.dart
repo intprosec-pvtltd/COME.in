@@ -58,6 +58,8 @@ class AccountPage extends StatelessWidget {
         ('notificationSettings','Notification preferences',Icons.notifications_none),
         ('appearance','Appearance',Icons.palette_outlined),
         ('support','Help & support',Icons.help_outline),
+        if (const {'owner','resident'}.contains(p['role']))
+          ('supportAccess','Support access',Icons.security_outlined),
         ('legal','Terms & privacy',Icons.description_outlined)
       ])FeatureTile(title:item.$2,
       icon:item.$3,
