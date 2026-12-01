@@ -59,7 +59,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                   physics: const ClampingScrollPhysics(),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     ClipRRect(borderRadius: BorderRadius.circular(25),
-                      child: Image.asset('assets/onboarding/illustration_${i+1}.png',
+                      child: Image.asset('assets/onboarding/illustration_${i+1}.webp',
                         width: double.infinity,
                         height: bounds.maxHeight < 400 ? 160 : (bounds.maxHeight * .54).clamp(185.0, screen.height * .37 > 185 ? screen.height * .37 : 185.0).toDouble(),
                         fit: BoxFit.cover)),
