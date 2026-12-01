@@ -94,7 +94,7 @@ function App(){
   }
 
   async function request(path,{method='GET',body,authToken=token}={}){
-    const response=await fetch(`${API}/api/platform${path}`,{
+    const response=await fetch(`${API}${/^\/app-feedback(?:\?|$)/.test(path) ? "/api/v3/platform" : "/api/platform"}${path}`,{
       method,headers:{...(body!==undefined?{'Content-Type':'application/json'}:{}),...(authToken?{Authorization:`Bearer ${authToken}`}:{})},
       body:body===undefined?undefined:JSON.stringify(body)
     });
