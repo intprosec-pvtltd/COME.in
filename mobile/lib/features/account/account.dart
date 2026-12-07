@@ -1,3 +1,5 @@
+import '../../core/push_notifications.dart';
+import 'help_tickets.dart';
 import '../../core/localization.dart';
 import '../../core/display_photo.dart';
 import '../../core/email_validation.dart';
@@ -268,6 +270,7 @@ class _NotificationPreferencesPageState extends State<NotificationPreferencesPag
         Text('These choices control in-app alerts. Android popup, sound and background notifications require push delivery to be configured.',
           style:TextStyle(fontSize:12,color:secondaryText(context),height:1.5)),
       ])),
+      ValueListenableBuilder<String>(valueListenable:StaySyncPush.status,builder:(context,status,_)=>Surface(child:Column(children:[Text(StaySyncPush.ready?'Device notifications: $status':'Push service is not configured in this build.'),OutlinedButton(onPressed:() async { await StaySyncPush.requestPermission(); if(StaySyncPush.status.value!='granted') await StaySyncPush.openSettings(); },child:const Text('Enable / manage device notifications'))]))),
       for(final e in items.entries) Surface(child:SwitchListTile.adaptive(
         contentPadding:EdgeInsets.zero,
         secondary:Icon(e.value.$2,color:Theme.of(context).colorScheme.primary),
@@ -386,6 +389,8 @@ class _AccommodationInfo extends StatelessWidget {
   });
   @override Widget build(BuildContext context)=>PageBody(title:'Help & support',
   children:[
+    const HelpTicketsPanel(),
+    OutlinedButton.icon(onPressed:()=>openPage(context,'supportAccess'),icon:const Icon(Icons.security),label:const Text('Manage support access')),
     for(final row in [
       ('How do I pay rent?',
       'Pay your PG owner using the displayed UPI or bank details. Then upload payment proof in My rent. The owner checks the bank credit and approves it.'),

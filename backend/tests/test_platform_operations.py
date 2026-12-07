@@ -229,3 +229,28 @@ def test_push_retry_and_receipt_are_tracked(actors):
         rows = s.scalars(select(UsageEvent).where(UsageEvent.provider == 'fcm',
                         UsageEvent.user_id == customer.id).order_by(UsageEvent.id)).all()
         assert [(row.outcome, row.retry) for row in rows] == [('failed', False), ('delivered', True)]
+
+
+def test_in_app_consent_help_and_permission(actors):
+    client, (admin, other_admin, owner, resident), (_, customer), (_, phone) = actors
+    ticket = call(client, admin, 'POST', SUPPORT, 201, json={'phone':phone,'scope':'account','issue':'Check room assignment'}).json()['id']
+    path = f'{SUPPORT}/{ticket}'
+    customer_path = f'{CUSTOMER}/{ticket}'
+    call(client, resident, 'POST', customer_path+'/approve', 409)
+    call(client, admin, 'POST', path+'/request-access')
+    call(client, owner, 'POST', customer_path+'/approve', 404)
+    assert call(client, resident, 'POST', customer_path+'/approve').json()['access_active']
+    call(client, admin, 'GET', path+'/diagnostics')
+    call(client, resident, 'POST', customer_path+'/revoke')
+    call(client, admin, 'GET', path+'/diagnostics', 403)
+    help_path = '/api/v3/support/help'
+    h = call(client, resident, 'POST', help_path, 201, json={'category':'technical','body':'Notifications not working'}).json()['id']
+    call(client, owner, 'POST', f'{help_path}/{h}/reply', 404, json={'body':'Not my ticket'})
+    a = '/api/platform/support/help'
+    call(client, admin, 'POST', f'{a}/{h}/reply', json={'body':'Please check settings'})
+    assert len(call(client, resident, 'GET', help_path).json()[0]['messages']) == 2
+    call(client, admin, 'POST', f'{a}/{h}/close')
+    call(client, resident, 'POST', f'{help_path}/{h}/reply', 409, json={'body':'Closed'})
+    call(client, resident, 'POST', '/api/v3/push-permission', json={'status':'denied'})
+    rows = call(client, admin, 'GET', '/api/platform/notification-permissions').json()
+    assert any(r['user_id']==customer.id and r['status']=='denied' for r in rows)

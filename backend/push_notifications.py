@@ -153,9 +153,9 @@ def _process_job(session, job, messaging):
             messaging.send(messaging.Message(
                 token=device.token,
                 notification=messaging.Notification(title=alert.title[:100], body=alert.body[:150]),
-                data={'destination':str(alert.destination),'property_id':str(md.get('property_id') or ''), 'receipt_key': receipt_key},
+                data={'alert_id':str(alert.id), 'destination':str(alert.destination),'property_id':str(md.get('property_id') or ''), 'receipt_key': receipt_key},
                 android=messaging.AndroidConfig(priority='high',
-                    notification=messaging.AndroidNotification(channel_id='staysync_alerts',sound='default'))))
+                    notification=messaging.AndroidNotification(channel_id='staysync_alerts_v2',sound='default'))))
             delivery.status='sent';job.delivered += 1
         except Exception as e:
             delivery.status='failed';job.failed += 1;any_failed=True
@@ -203,3 +203,30 @@ def start_push_worker():
         return
     _worker_started=True
     threading.Thread(target=_worker,name='StaySyncPushWorker',daemon=True).start()
+
+
+class PushPermission(Base):
+    __tablename__ = 'staysync_push_permissions'
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), primary_key=True)
+    status: Mapped[str] = mapped_column(String(20))
+    updated_at: Mapped[str] = mapped_column(String(50))
+
+class PermissionInput(BaseModel):
+    status: str = Field(pattern='^(granted|denied|unknown|unconfigured)$')
+
+@router.post('/push-permission')
+def report_permission(data: PermissionInput, u: User = Depends(current), s: Session = Depends(db)):
+    row = s.get(PushPermission,u.id)
+    if row is None:
+        row = PushPermission(user_id=u.id)
+        s.add(row)
+    row.status, row.updated_at = data.status, datetime.now(timezone.utc).isoformat()
+    s.commit()
+    return {'ok':True}
+
+permission_router = APIRouter(prefix="/api/platform", tags=["Notification permissions"])
+
+@permission_router.get('/notification-permissions')
+def permission_report(admin: AdminUser = Depends(_requires_admin), s: Session = Depends(db)):
+    rows = s.execute(select(User, PushPermission).outerjoin(PushPermission, User.id == PushPermission.user_id).where(User.role.in_(['owner','resident'])).order_by(User.id.desc()).limit(500)).all()
+    return [dict(user_id=u.id, role=u.role, name=u.name, tenant_id=u.tenant_id, status=p.status if p else 'unknown', updated_at=p.updated_at if p else None) for u,p in rows]

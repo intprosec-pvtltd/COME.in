@@ -244,6 +244,7 @@ export function CustomerSupport({apiBase, token, refreshKey}) {
       });
       if (action === 'diagnostics') setDiagnostics({id: selected, result});
       else if (action === 'activity') setActivity(result);
+      else if (action === 'request-access') setNotice('In-app approval requested. Expires in five minutes.');
       else if (action === 'send-code') setNotice('Support code sent. It expires in five minutes.');
       else {
         setTickets(previous => previous.map(ticket => ticket.id === result.id ? result : ticket));
@@ -259,8 +260,9 @@ export function CustomerSupport({apiBase, token, refreshKey}) {
   return <div className="platform-operations">
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}
+    <HelpAndPermissions apiBase={apiBase} token={token}/>
     <section className="panel">
-      <h2>Create a support ticket</h2>
+      <h2>Create a support access ticket</h2>
       <form onSubmit={create} className="platform-operations-controls">
         <label>Verified mobile<input name="phone" type="tel" autoComplete="off" required maxLength="32"/></label>
         <label>Access requested<select name="scope"><option value="account">Account status</option>
@@ -281,6 +283,7 @@ export function CustomerSupport({apiBase, token, refreshKey}) {
         <p>{item.status === 'open' ? active ? `Access expires at ${new Date(item.authorized_until * 1000).toLocaleTimeString()}`
           : item.authorized_until ? 'Access expired' : 'Awaiting customer authorization' : item.status}</p>
         {item.status === 'open' && !item.authorized_until && <div className="platform-operations-forms">
+          <form onSubmit={event => update(event, 'request-access')}><button disabled={busy}>Request in-app approval</button></form>
           <form onSubmit={event => update(event, 'send-code')}><button disabled={busy}>Send support code</button></form>
           <form onSubmit={event => update(event, 'authorize')}>
             <label>Customer support code<input name="code" autoComplete="off" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" required/></label>
@@ -308,4 +311,13 @@ export function CustomerSupport({apiBase, token, refreshKey}) {
       </div>}
     </section>
   </div>;
+}
+
+function HelpAndPermissions({apiBase, token}) {
+  const [tickets,setTickets]=useState([]), [permissions,setPermissions]=useState([]), [error,setError]=useState(''), [busy,setBusy]=useState(false);
+  const request=(path,options)=>platformRequest(apiBase,token,path,options);
+  async function load(){try {const [t,p]=await Promise.all([request('/support/help'),request('/notification-permissions')]);setTickets(t);setPermissions(p);setError('');}catch(e){setError(e.message);}}
+  useEffect(()=>{load();const id=setInterval(load,15000);return ()=>clearInterval(id);},[apiBase,token]);
+  async function act(event,id,action){event.preventDefault();const form=event.currentTarget;const body=Object.fromEntries(new FormData(form));setBusy(true);try{await request(`/support/help/${id}/${action}`,{method:'POST',body});form.reset();await load();}catch(e){setError(e.message);}finally{setBusy(false);}}
+  return <><section className="panel"><h2>Customer help tickets</h2>{error&&<p role="alert">{error}</p>}<button onClick={load}>Refresh</button>{tickets.length===0&&<p>No tickets.</p>}{tickets.map(t=><details key={t.id}><summary>{t.category} · {t.status} · User {t.user_id} / PG {t.tenant_id} · {t.id}</summary>{t.messages.map((m,i)=><p key={i}><strong>{m.sender}: </strong>{m.body}</p>)}{t.status==='open'&&<><form onSubmit={e=>act(e,t.id,'reply')}><textarea name="body" required maxLength="2000"/><button disabled={busy}>Reply</button></form><form onSubmit={e=>act(e,t.id,'close')}><button disabled={busy}>Close ticket</button></form></>}</details>)}</section><section className="panel"><h2>Notification permission — last reported</h2><p>Device settings may change after reporting. Unknown means no report; unconfigured means Firebase unavailable in the build.</p><div style={{overflowX:'auto'}}><table><thead><tr><th>User</th><th>Role</th><th>PG</th><th>Status</th><th>Reported</th></tr></thead><tbody>{permissions.map(p=><tr key={p.user_id}><td>{p.name} ({p.user_id})</td><td>{p.role}</td><td>{p.tenant_id}</td><td>{p.status}</td><td>{p.updated_at?new Date(p.updated_at).toLocaleString():'—'}</td></tr>)}</tbody></table></div></section></>;
 }

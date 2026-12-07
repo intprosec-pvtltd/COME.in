@@ -249,6 +249,7 @@ class _DashboardState extends State<Dashboard> {
       ('staff',
       'Team & staff',
       Icons.badge_outlined),
+      if(app.profile['role']=='owner')('shortStay','Short Stay Requests',Icons.calendar_month_outlined),
       ('booking',
       'Bookings & allocation',
       Icons.book_online_outlined),

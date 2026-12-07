@@ -86,7 +86,8 @@ def erase(session, user, confirm_email, actor=None):
         raise HTTPException(409, {'message': 'Cannot delete an account with linked records', 'blockers': blockers})
     # Device delivery receipts depend on device rows. Erase only this user's
     # delivery telemetry before their device registrations.
-    from push_notifications import PushDevice, PushDelivery, PushJob
+    from push_notifications import PushDevice, PushDelivery, PushJob, PushPermission
+    session.execute(delete(PushPermission).where(PushPermission.user_id == user.id))
     devices = session.scalars(select(PushDevice).where(PushDevice.user_id == user.id)).all()
     for device in devices:
         session.execute(delete(PushDelivery).where(PushDelivery.device_id == device.id))
@@ -99,7 +100,11 @@ def erase(session, user, confirm_email, actor=None):
     for document in safe_docs:
         session.delete(document)
     from api_usage import UsageEvent
-    from customer_support import SupportTicket
+    from customer_support import SupportTicket, HelpTicket, HelpMessage, SupportConsentRequest
+    help_ids = select(HelpTicket.id).where(HelpTicket.user_id == user.id, HelpTicket.tenant_id == user.tenant_id)
+    session.execute(delete(HelpMessage).where(HelpMessage.ticket_id.in_(help_ids)))
+    session.execute(delete(HelpTicket).where(HelpTicket.user_id == user.id, HelpTicket.tenant_id == user.tenant_id))
+    session.execute(delete(SupportConsentRequest).where(SupportConsentRequest.ticket_id.in_(select(SupportTicket.id).where(SupportTicket.user_id == user.id, SupportTicket.tenant_id == user.tenant_id))))
     session.execute(update(UsageEvent).where(UsageEvent.user_id == user.id).values(user_id=None))
     session.execute(update(SupportTicket).where(SupportTicket.user_id == user.id,
                     SupportTicket.tenant_id == user.tenant_id).values(

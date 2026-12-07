@@ -1,3 +1,6 @@
+import '../features/management/short_stay.dart';
+import '../core/push_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../core/localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -31,6 +34,7 @@ const ownerRoutes={
   'staff',
   'staffDetail',
   'booking',
+  'shortStay',
   'joiningCode',
   'ownerSubscription',
   'paymentMethodsEditor'
@@ -54,6 +58,7 @@ Widget pageFor(String route,
   'staff'=>const StaffPage(),
   'staffDetail'=>StaffDetailPage(id:id!),
   'booking'=>const BookingsPage(),
+  'shortStay'=>const ShortStayOwnerPage(),
   'entity'=>EntityForm(kind:args[
     'kind'
   ] as String,
@@ -104,7 +109,7 @@ String route,
   }
 }) async {
   final app=AppScope.of(context);
-  if(route=='ownerSubscription' && app.profile['role']!='owner'){
+  if((route=='ownerSubscription'||route=='shortStay') && app.profile['role']!='owner'){
     feedback(context, 'PG owner access is required.');
     return;
   }
@@ -141,7 +146,55 @@ class AppShell extends StatefulWidget {
     super.key
   });
   @override State<AppShell> createState()=>_AppShellState();
-} class _AppShellState extends State<AppShell>{
+} class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  bool _permissionChecked = false;
+  bool _permissionDialog = false;
+  @override void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    StaySyncPush.opened.addListener(_openNotification);
+    WidgetsBinding.instance.addPostFrameCallback((_) { if (mounted) { _checkPermission(); _openNotification(); } });
+  }
+  @override void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    StaySyncPush.opened.removeListener(_openNotification);
+    super.dispose();
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) StaySyncPush.checkPermission();
+  }
+  void _openNotification() {
+    if (!mounted || StaySyncPush.opened.value == null) return;
+    final destination=StaySyncPush.opened.value;
+    StaySyncPush.opened.value = null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && AppScope.of(context).signedIn) openPage(context,destination=='shortStay' && AppScope.of(context).profile['role']=='owner'?'shortStay':'notifications');
+    });
+  }
+  Future<void> _checkPermission() async {
+    if (_permissionChecked || !mounted) return;
+    _permissionChecked = true;
+    final app = AppScope.of(context);
+    if (!const {'resident','owner'}.contains(app.profile['role'])) return;
+    await StaySyncPush.checkPermission(client:app.api);
+    if (!mounted || !StaySyncPush.ready || StaySyncPush.status.value != 'denied') return;
+    final prefs = await SharedPreferences.getInstance();
+    final key = 'notification_reminder_${app.profile['id']}';
+    final last = prefs.getInt(key) ?? 0;
+    if (DateTime.now().millisecondsSinceEpoch - last < 86400000 || !mounted) return;
+    await prefs.setInt(key, DateTime.now().millisecondsSinceEpoch);
+    if (!mounted) return;
+    _permissionDialog = true;
+    try {
+      final enable = await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:const Text('Enable notifications for a better experience'),
+        content:const Text('Receive rent reminders, payment updates, PG announcements, support replies and important security alerts.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('Continue without notifications')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('Enable notifications'))]));
+      if (enable == true && mounted) await StaySyncPush.requestPermission();
+    } finally { _permissionDialog = false; }
+  }
+
   int tab=0;
   final List<int> _history = [];
   final Set<String> _visited = {};
@@ -192,6 +245,10 @@ class AppShell extends StatefulWidget {
     return PopScope(canPop: false, onPopInvokedWithResult: (didPop, result) { if (!didPop) _back(); },
     child: Scaffold(body:Column(children:[
       if(refreshing)const LinearProgressIndicator(),
+      if (const {'resident','owner'}.contains(app.profile['role'])) SafeArea(bottom:false,child:ValueListenableBuilder<String>(valueListenable:StaySyncPush.status,builder:(context,status,_) {
+        if (!StaySyncPush.ready || status != 'denied') return const SizedBox.shrink();
+        return MaterialBanner(content:const Text('Notifications are off. Enable them to avoid missing important updates.'),actions:[TextButton(onPressed:() async { if (_permissionDialog) return; await StaySyncPush.requestPermission(); if (StaySyncPush.status.value == 'denied') await StaySyncPush.openSettings(); },child:const Text('Enable'))]);
+      })),
       Expanded(child:app.error!=null?Center(child:Column(mainAxisSize:MainAxisSize.min,
       children:[
         Text(app.error!),

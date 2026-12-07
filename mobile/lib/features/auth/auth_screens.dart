@@ -1,3 +1,4 @@
+import '../management/short_stay.dart';
 import '../../core/localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -206,6 +207,7 @@ class SignInScreen extends StatefulWidget {
           _AuthPrimary(label:tr(context,'Sign in'),busy:busy,onPressed:login),
         ])),
         const SizedBox(height:5),
+        TextButton(onPressed:()=>Navigator.push(context,MaterialPageRoute<void>(builder:(_)=>const ShortStayGuestPage())),child:const Text('Short Stay Guest sign in')),
         TextButton(onPressed:() async {
           final registered=await Navigator.push<String>(context,MaterialPageRoute(builder:(_)=>const RegistrationScreen()));
           if(mounted && registered!=null) {

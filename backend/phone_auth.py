@@ -113,6 +113,14 @@ def challenge_key(phone,purpose,subject=''): return digest(f'challenge:{purpose}
 def issue(s, request, phone, purpose, subject='', deliver=True, *, sender=None, usage_user_id=None):
     from api_usage import attribution
     secret(); sms_config()
+    if os.getenv('STAYSYNC_ENV') == 'development':
+        logging.getLogger('uvicorn.error.staysync.phone_auth').info(
+            'OTP QA diagnostic purpose=%s matches_test_phone=%s eligible=%s phone_length=%s',
+            purpose,
+            phone == os.getenv('QA_EXPECTED_PHONE', ''),
+            bool(deliver),
+            len(phone)
+        )
     throttle(s,request,phone,'send',5,3600)
     limit(s,'send:global',int(os.getenv('PHONE_SMS_DAILY_LIMIT','500')),86400)
     key=challenge_key(phone,purpose,subject); now=time.time()

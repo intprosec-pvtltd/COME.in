@@ -184,6 +184,8 @@ def invite_resident(data:OwnerResidentInvite,u:User=Depends(current),s:Session=D
  if s.scalar(select(User).where(User.email==mail)):raise HTTPException(409,'Email is already registered')
  property_exists(s,u,data.property_id)
  if data.room.strip():
+  from short_stay import guard_monthly
+  guard_monthly(s,u.tenant_id,data.room.strip())
   if data.bed:allocation_check(s,u,data.room.strip(),data.bed,data.property_id)
   else:
    available=s.scalar(select(Room).where(Room.tenant_id==u.tenant_id,Room.name==data.room.strip()))
@@ -237,7 +239,7 @@ def recovery_digest(code):
  from main import SECRET
  return hashlib.sha256((SECRET+code).encode()).hexdigest()
 
-def send_recovery_email(email,code):
+def send_recovery_email(email,code, *, subject=None, body=None):
   """Send reset code over HTTPS on Render Free; preserve SMTP fallback for other hosts."""
   from email.message import EmailMessage
   from api_usage import record_attributed
@@ -249,8 +251,8 @@ def send_recovery_email(email,code):
   mailjet_ready=bool(mailjet_key and mailjet_secret and mailjet_sender)
   if not (mailjet_ready or (sender and (key or os.getenv('SMTP_HOST','').strip()))):
    raise HTTPException(503,'Email recovery is not configured. Contact your PG administrator.')
-  subject='Stay Sync Manage password reset code'
-  body=(f'Your Stay Sync Manage password reset code is {code}. '
+  subject=subject or 'Stay Sync Manage password reset code'
+  body=body or (f'Your Stay Sync Manage password reset code is {code}. '
         'It expires in 15 minutes. If you did not request this, ignore this email.')
   if mailjet_ready:
    import base64, urllib.request, urllib.error
@@ -564,6 +566,8 @@ def allocation_check(s,u,room_name,bed,property_id,exclude=None):
  if not room_name:
   if bed:raise HTTPException(422,'Choose a room before assigning a bed')
   return
+ from short_stay import guard_monthly
+ guard_monthly(s,u.tenant_id,room_name)
  rooms=s.scalars(select(Room).where(Room.tenant_id==u.tenant_id,Room.name==room_name).with_for_update()).all()
  r=next((r for r in rooms if meta(s,u.tenant_id,'room_meta',r.id).get('property_id',0)==property_id),None)
  if not r:raise HTTPException(422,'Choose a room in the selected property')
@@ -601,6 +605,8 @@ def save_entity(kind,identifier,data,u,s,creating):
  elif kind=='room':
   r=Room(tenant_id=u.tenant_id,name=d['name'],beds=d['beds']) if creating else tenant_get(s,Room,identifier,u.tenant_id)
   if not creating:
+   from short_stay import guard_room_change
+   guard_room_change(s,r.id)
    old_property=meta(s,u.tenant_id,'room_meta',r.id).get('property_id',0)
    occupants=[p for p in user_rows(s,u,'resident') if p['room']==r.name and p.get('property_id',0)==old_property]
    if len(occupants)>d['beds'] or any(p.get('bed',0)>d['beds'] for p in occupants):raise HTTPException(409,'Move residents before reducing occupied bed capacity')

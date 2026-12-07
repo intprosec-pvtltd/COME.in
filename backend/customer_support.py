@@ -5,7 +5,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import Float, String, Text, func, select, update
+from sqlalchemy import Integer, Float, String, Text, func, select, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from main import Base, Invoice, Tenant, User, current, db
@@ -56,6 +56,7 @@ def ticket_out(ticket, *, for_customer=False):
     if not for_customer:
         result.update(issue=ticket.issue, resolution=ticket.resolution, user_id=ticket.user_id,
                       tenant_id=ticket.tenant_id)
+    result.update(issue=ticket.issue, resolution=ticket.resolution)
     return result
 
 
@@ -223,7 +224,7 @@ def close_ticket(ticket_id: str, data: ResolutionInput,
 
 @customer_router.get('/tickets')
 def customer_tickets(user: User = Depends(current), s: Session = Depends(db)):
-    return [ticket_out(t, for_customer=True) for t in s.scalars(select(SupportTicket)
+    return [dict(ticket_out(t, for_customer=True), approval_pending=bool((pending := s.get(SupportConsentRequest, t.id)) and pending.expires_at > time.time() and t.status == 'open' and t.authorized_at is None)) for t in s.scalars(select(SupportTicket)
             .where(SupportTicket.user_id == user.id, SupportTicket.tenant_id == user.tenant_id)
             .order_by(SupportTicket.created_at.desc()).limit(100))]
 
@@ -238,3 +239,135 @@ def revoke(ticket_id: str, user: User = Depends(current), s: Session = Depends(d
     s.add(AdminAudit(admin_id=item.admin_id, target=item.id, action='support_access_revoked_by_customer'))
     s.commit()
     return ticket_out(item, for_customer=True)
+
+
+class SupportConsentRequest(Base):
+    __tablename__ = 'platform_support_consent_requests'
+    ticket_id: Mapped[str] = mapped_column(String(12), primary_key=True)
+    expires_at: Mapped[float] = mapped_column(Float)
+
+@router.post('/tickets/{ticket_id}/request-access')
+def request_access(ticket_id: str, admin: AdminUser = Depends(_requires_admin), s: Session = Depends(db)):
+    item = locked_ticket(s, ticket_id, admin_id=admin.id)
+    require_open(item)
+    if item.authorized_at is not None:
+        raise HTTPException(409, 'Create a new ticket for additional access')
+    user, _ = current_customer(s, item)
+    pending = s.get(SupportConsentRequest, item.id)
+    if pending and pending.expires_at > time.time():
+        raise HTTPException(409, 'A request is already pending')
+    if pending:
+        pending.expires_at = time.time() + 300
+    else:
+        s.add(SupportConsentRequest(ticket_id=item.id, expires_at=time.time()+300))
+    notify(s, item, user, 'Review a request for 15-minute read-only support access in Support access.')
+    _audit(s, admin, 'support_access_requested', item.id)
+    s.commit()
+    return ticket_out(item)
+
+@customer_router.post('/tickets/{ticket_id}/approve')
+def approve_access(ticket_id: str, user: User = Depends(current), s: Session = Depends(db)):
+    item = locked_ticket(s, ticket_id, user_id=user.id, tenant_id=user.tenant_id)
+    require_open(item)
+    current_customer(s, item)
+    pending = s.get(SupportConsentRequest, item.id)
+    if not pending or pending.expires_at <= time.time() or item.authorized_at is not None:
+        raise HTTPException(409, 'No current access request')
+    item.authorized_at = time.time()
+    item.authorized_until = item.authorized_at + SESSION_SECONDS
+    s.delete(pending)
+    s.add(AdminAudit(admin_id=item.admin_id, target=item.id, action='support_access_approved_in_app'))
+    notify(s, item, user, 'Read-only support access granted for 15 minutes. You can revoke it at any time.')
+    s.commit()
+    return ticket_out(item, for_customer=True)
+
+class HelpTicket(Base):
+    __tablename__ = 'platform_help_tickets'
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    tenant_id: Mapped[int] = mapped_column(Integer, index=True)
+    category: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16), default='open')
+    created_at: Mapped[float] = mapped_column(Float, default=time.time)
+
+class HelpMessage(Base):
+    __tablename__ = 'platform_help_messages'
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticket_id: Mapped[str] = mapped_column(String(32), index=True)
+    sender: Mapped[str] = mapped_column(String(16))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[float] = mapped_column(Float, default=time.time)
+
+class HelpInput(BaseModel):
+    category: Literal['account', 'payment', 'technical', 'other']
+    body: str = Field(min_length=5, max_length=2000)
+
+class HelpReply(BaseModel):
+    body: str = Field(min_length=1, max_length=2000)
+
+def help_out(s, t):
+    messages = s.scalars(select(HelpMessage).where(HelpMessage.ticket_id == t.id).order_by(HelpMessage.id)).all()
+    return dict(id=t.id, user_id=t.user_id, tenant_id=t.tenant_id, category=t.category,
+                status=t.status, created_at=t.created_at, messages=[dict(sender=m.sender, body=m.body, created_at=m.created_at) for m in messages])
+
+def help_get(s, ticket_id, user=None):
+    q = select(HelpTicket).where(HelpTicket.id == ticket_id)
+    if user is not None:
+        q = q.where(HelpTicket.user_id == user.id, HelpTicket.tenant_id == user.tenant_id)
+    t = s.scalar(q.with_for_update())
+    if not t:
+        raise HTTPException(404, 'Help ticket not found')
+    return t
+
+def help_message(s, t, body, sender):
+    if t.status != 'open':
+        raise HTTPException(409, 'Ticket is closed')
+    if not body.strip():
+        raise HTTPException(422, 'Enter a message')
+    s.add(HelpMessage(ticket_id=t.id, sender=sender, body=body.strip()))
+    s.flush()
+
+@customer_router.get('/help')
+def list_help(user: User = Depends(current), s: Session = Depends(db)):
+    return [help_out(s,t) for t in s.scalars(select(HelpTicket).where(HelpTicket.user_id==user.id, HelpTicket.tenant_id==user.tenant_id).order_by(HelpTicket.created_at.desc()).limit(100))]
+
+@customer_router.post('/help', status_code=201)
+def create_help(data: HelpInput, user: User = Depends(current), s: Session = Depends(db)):
+    t = HelpTicket(id=uuid.uuid4().hex, user_id=user.id, tenant_id=user.tenant_id, category=data.category, status='open')
+    s.add(t)
+    help_message(s,t,data.body,'customer')
+    s.commit()
+    return help_out(s,t)
+
+@customer_router.post('/help/{ticket_id}/reply')
+def reply_help(ticket_id: str, data: HelpReply, user: User = Depends(current), s: Session = Depends(db)):
+    t=help_get(s,ticket_id,user)
+    help_message(s,t,data.body,'customer')
+    s.commit()
+    return help_out(s,t)
+
+@router.get('/help')
+def admin_help(admin: AdminUser = Depends(_requires_admin), s: Session = Depends(db)):
+    return [help_out(s,t) for t in s.scalars(select(HelpTicket).order_by(HelpTicket.created_at.desc()).limit(100))]
+
+@router.post('/help/{ticket_id}/reply')
+def admin_reply_help(ticket_id: str, data: HelpReply, admin: AdminUser = Depends(_requires_admin), s: Session = Depends(db)):
+    t=help_get(s,ticket_id)
+    help_message(s,t,data.body,'support')
+    user=s.get(User,t.user_id)
+    if user and user.tenant_id == t.tenant_id:
+        alert(s,user,'Stay Sync Support','Support replied to your help ticket.','support',user_id=user.id)
+    _audit(s,admin,'help_ticket_reply',t.id)
+    s.commit()
+    return help_out(s,t)
+
+@router.post('/help/{ticket_id}/close')
+def admin_close_help(ticket_id: str, admin: AdminUser = Depends(_requires_admin), s: Session = Depends(db)):
+    t=help_get(s,ticket_id)
+    t.status='closed'
+    user=s.get(User,t.user_id)
+    if user and user.tenant_id == t.tenant_id:
+        alert(s,user,'Stay Sync Support','Your help ticket was closed.','support',user_id=user.id)
+    _audit(s,admin,'help_ticket_closed',t.id)
+    s.commit()
+    return help_out(s,t)

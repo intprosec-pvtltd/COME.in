@@ -276,8 +276,9 @@ from account_deletion import router as deletion_router
 app.include_router(deletion_router)
 
 import api_usage  # register usage model before creating the push receipt table
-from push_notifications import router as push_router, start_push_worker
+from push_notifications import router as push_router, start_push_worker, permission_router
 app.include_router(push_router)
+app.include_router(permission_router)
 Base.metadata.create_all(engine)
 
 @app.on_event('startup')
@@ -324,4 +325,11 @@ from customer_support import router as support_router, customer_router
 app.include_router(api_cost_router)
 app.include_router(support_router)
 app.include_router(customer_router)
+Base.metadata.create_all(engine)
+
+# Additive short stay module (disabled until platform admin opts in).
+from short_stay import router as short_stay_router, integration as short_stay_integration, admin_router as short_stay_admin
+app.include_router(short_stay_router)
+app.include_router(short_stay_integration)
+app.include_router(short_stay_admin)
 Base.metadata.create_all(engine)

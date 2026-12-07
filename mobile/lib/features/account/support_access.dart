@@ -23,7 +23,7 @@ class _SupportAccessPageState extends State<SupportAccessPage> {
     });
   }
 
-  Future<void> _load({String? revoke}) async {
+  Future<void> _load({String? revoke, String? approve}) async {
     final api = AppScope.of(context).api;
     setState(() {
       _busy = true;
@@ -34,6 +34,7 @@ class _SupportAccessPageState extends State<SupportAccessPage> {
         await api.request('/v3/support/tickets/${Uri.encodeComponent(revoke)}/revoke',
           method: 'POST');
       }
+      if (approve != null) await api.request('/v3/support/tickets/${Uri.encodeComponent(approve)}/approve', method: 'POST');
       final rows = await api.request('/v3/support/tickets') as List;
       if (mounted) {
         setState(() {
@@ -76,16 +77,18 @@ class _SupportAccessPageState extends State<SupportAccessPage> {
           child: ListTile(
             title: Text('Ticket ${ticket['id']}'),
             subtitle: Text(
-              "${ticket['scope'] == 'billing' ? 'Billing status' : 'Account status'} · ${_status(ticket)}",
+              "${ticket['scope'] == 'billing' ? 'Billing status' : 'Account status'} · ${_status(ticket)}\n${ticket['issue'] ?? ''}",
             ),
             trailing: ticket['status'] == 'open'
-              ? TextButton(
+              ? Wrap(children:[
+                if (ticket['approval_pending'] == true) TextButton(onPressed:_busy?null:() async { if (await ask(context,'Allow this agent 15 minutes of read-only access to the requested diagnostic scope?') && mounted) await _load(approve:ticket['id'] as String); },child:const Text('Approve')),
+                TextButton(
                   onPressed: _busy ? null : () async {
                     final confirmed = await ask(context, 'Revoke access for this support ticket?');
                     if (confirmed && mounted) await _load(revoke: ticket['id'] as String);
                   },
-                  child: const Text('Revoke'),
-                )
+                  child: Text(ticket['approval_pending']==true?'Reject':'Revoke'),
+                )])
               : null,
           ),
         ),
